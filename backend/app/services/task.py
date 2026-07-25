@@ -250,10 +250,13 @@ class TaskService:
         week_start: date, week_end: date, all_tasks: list[DailyTask],
         daily_hours: int,
     ) -> list[DailyTask]:
-        await daily_task_repository.delete_by_week_and_source(
-            db, user_id, week.id, "ad-hoc"
-        )
-        all_tasks[:] = [t for t in all_tasks if not (t.week_id == week.id and t.source == "ad-hoc")]
+        undone_fillers = [
+            t for t in all_tasks
+            if t.week_id == week.id and t.source == "ad-hoc" and not t.is_done
+        ]
+        for t in undone_fillers:
+            await db.delete(t)
+        all_tasks[:] = [t for t in all_tasks if t not in undone_fillers]
         daily_target = daily_hours * 60
         created = []
         week_title = week.title or "Study"
@@ -266,19 +269,17 @@ class TaskService:
             if day_total >= daily_target:
                 continue
             remaining = daily_target - day_total
+            if remaining < 30:
+                continue
             sort_order = len(day_tasks)
-            while remaining >= 30:
-                filler_minutes = min(remaining, 90)
-                task = await daily_task_repository.create(
-                    db, user_id=user_id, week_id=week.id,
-                    task_text=f"Self-study: {week_title}",
-                    category="study", time_estimate=filler_minutes,
-                    sort_order=sort_order, source="ad-hoc", task_date=day,
-                )
-                created.append(task)
-                all_tasks.append(task)
-                remaining -= filler_minutes
-                sort_order += 1
+            task = await daily_task_repository.create(
+                db, user_id=user_id, week_id=week.id,
+                task_text=f"Self-study: {week_title} ({remaining} min)",
+                category="study", time_estimate=remaining,
+                sort_order=sort_order, source="ad-hoc", task_date=day,
+            )
+            created.append(task)
+            all_tasks.append(task)
         if created:
             await db.flush()
         return created

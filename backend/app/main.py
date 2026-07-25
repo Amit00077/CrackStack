@@ -17,9 +17,10 @@ from app.core.redis import close_redis
 from app.tasks.scheduler import setup_scheduler
 
 from app.core.database import async_session_factory
+from app.core.security import hash_password
 from app.core.seed_providers import seed_default_providers
 from app.models.goal import Goal
-from app.models.roadmap import Roadmap, RoadmapWeek
+from app.models.roadmap import Roadmap, RoadmapTask, RoadmapWeek
 from app.models.user import User
 from app.services.roadmap import sync_active_week
 from app.utils.timezone import get_week_start_from_goal
@@ -66,6 +67,23 @@ async def lifespan(app: FastAPI):
                 if admin_user and not admin_user.is_superuser:
                     admin_user.is_superuser = True
                     logger.info("Promoted %s to superuser", settings.ADMIN_EMAIL)
+            if settings.ENVIRONMENT == "development" and not settings.ADMIN_EMAIL:
+                result = await db.execute(
+                    select(User).where(User.email == "admin@crackstack.dev")
+                )
+                if not result.scalar_one_or_none():
+                    admin_user = User(
+                        email="admin@crackstack.dev",
+                        hashed_password=hash_password("admin123"),
+                        full_name="Admin",
+                        is_active=True,
+                        is_verified=True,
+                        is_superuser=True,
+                        auth_provider="email",
+                    )
+                    db.add(admin_user)
+                    await db.flush()
+                    logger.info("Seeded local admin: admin@crackstack.dev / admin123")
             await db.commit()
     except Exception as exc:
         logger = logging.getLogger(__name__)

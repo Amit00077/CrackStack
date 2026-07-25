@@ -27,7 +27,11 @@ async def _call_ai_api(prompt: str, db: AsyncSession) -> dict:
         return _fallback_roadmap()
 
     system_msg = (
-        "You are a study roadmap generator. "
+        "You are an expert study roadmap generator. "
+        "Generate VERY DETAILED, specific weekly study plans. "
+        "Each week must contain 42-70 tasks (6-10 per day). "
+        "Tasks must be concrete and actionable — include actual topic names, "
+        "chapter references, specific problem types, and subtopics. "
         "Return ONLY valid JSON matching this schema: "
         '{"weeks": [{"week_number": int, "title": str, "description": str, '
         '"tasks": [{"task_text": str, "category": "study"|"practice"|"project"|"review", '
@@ -57,16 +61,71 @@ async def _call_ai_api(prompt: str, db: AsyncSession) -> dict:
 
 
 def _fallback_roadmap() -> dict:
+    week_templates = [
+        {
+            "title": "Fundamentals & Core Concepts",
+            "description": "Build a strong foundation with essential topics",
+            "tasks": [
+                {"task_text": "Read and summarize Chapter 1: Introduction to core concepts", "category": "study", "time_estimate": 60},
+                {"task_text": "Solve 20 practice problems on basic principles", "category": "practice", "time_estimate": 45},
+                {"task_text": "Create concept maps for each major topic covered", "category": "study", "time_estimate": 30},
+                {"task_text": "Review key formulas, definitions, and theorems", "category": "review", "time_estimate": 30},
+                {"task_text": "Attempt a short quiz (20 questions) on fundamentals", "category": "practice", "time_estimate": 40},
+                {"task_text": "Identify and note down difficult areas for focused revision", "category": "review", "time_estimate": 20},
+                {"task_text": "Watch tutorial videos on the 3 most important topics", "category": "study", "time_estimate": 45},
+                {"task_text": "Solve 10 application-based problems on real-world scenarios", "category": "practice", "time_estimate": 50},
+            ],
+        },
+        {
+            "title": "Intermediate Topics & Application",
+            "description": "Deepen understanding through applied learning",
+            "tasks": [
+                {"task_text": "Study intermediate-level topics with detailed notes", "category": "study", "time_estimate": 60},
+                {"task_text": "Solve 25 problems of varying difficulty on core topics", "category": "practice", "time_estimate": 60},
+                {"task_text": "Complete a topic-wise practice test (30 questions)", "category": "practice", "time_estimate": 45},
+                {"task_text": "Review incorrect answers and note down mistakes", "category": "review", "time_estimate": 30},
+                {"task_text": "Study advanced concepts building on week 1 foundation", "category": "study", "time_estimate": 50},
+                {"task_text": "Practice time-bound problem solving (20 mins per set)", "category": "practice", "time_estimate": 40},
+                {"task_text": "Create summary sheets for quick revision", "category": "review", "time_estimate": 30},
+                {"task_text": "Attempt a mock test covering all topics so far", "category": "practice", "time_estimate": 60},
+            ],
+        },
+        {
+            "title": "Advanced Topics & Problem Solving",
+            "description": "Master complex concepts and high-weightage areas",
+            "tasks": [
+                {"task_text": "Study high-weightage topics in depth with examples", "category": "study", "time_estimate": 60},
+                {"task_text": "Solve 30 advanced problems including previous year questions", "category": "practice", "time_estimate": 60},
+                {"task_text": "Take a full-length sectional test (50 questions)", "category": "practice", "time_estimate": 60},
+                {"task_text": "Analyze test results — categorize errors by topic", "category": "review", "time_estimate": 30},
+                {"task_text": "Re-study weak areas identified from test analysis", "category": "study", "time_estimate": 45},
+                {"task_text": "Practice speed-building exercises (solve 15 problems in 20 min)", "category": "practice", "time_estimate": 30},
+                {"task_text": "Revise all formulas, shortcuts, and tricks", "category": "review", "time_estimate": 30},
+                {"task_text": "Attempt a second sectional test and compare scores", "category": "practice", "time_estimate": 60},
+            ],
+        },
+        {
+            "title": "Revision, Mock Tests & Final Preparation",
+            "description": "Consolidate learning and build exam readiness",
+            "tasks": [
+                {"task_text": "Revise all topics using summary notes and flashcards", "category": "review", "time_estimate": 60},
+                {"task_text": "Take a full-length mock test under timed conditions", "category": "practice", "time_estimate": 120},
+                {"task_text": "Analyze mock test performance — topic-wise strengths/weaknesses", "category": "review", "time_estimate": 45},
+                {"task_text": "Targeted practice on the 3 weakest topics", "category": "practice", "time_estimate": 60},
+                {"task_text": "Review high-priority concepts and frequently asked questions", "category": "study", "time_estimate": 45},
+                {"task_text": "Take a second full-length mock test and track improvement", "category": "practice", "time_estimate": 120},
+                {"task_text": "Final revision of key formulas, shortcuts, and strategies", "category": "review", "time_estimate": 30},
+                {"task_text": "Relax and plan exam-day strategy (time management, question selection)", "category": "review", "time_estimate": 20},
+            ],
+        },
+    ]
     weeks = []
-    for w in range(1, 5):
+    for w, template in enumerate(week_templates, start=1):
         weeks.append({
             "week_number": w,
-            "title": f"Week {w}: Foundation",
-            "description": "Focus on core concepts",
-            "tasks": [
-                {"task_text": f"Study topic {t}", "category": "study", "time_estimate": 60}
-                for t in range(1, 6)
-            ],
+            "title": f"Week {w}: {template['title']}",
+            "description": template["description"],
+            "tasks": template["tasks"],
         })
     return {"weeks": weeks}
 
@@ -235,15 +294,23 @@ class RoadmapService:
         return await roadmap_week_repository.reorder(db, items)
 
     def _build_prompt(self, goal) -> str:
-        return json.dumps({
-            "goal_text": goal.goal_text,
-            "target_company": goal.target_company,
-            "target_role": goal.target_role,
-            "duration_months": goal.duration_months,
-            "daily_study_hours": goal.daily_study_hours,
-            "skill_level": goal.skill_level,
-            "weak_areas": goal.weak_areas,
-        })
+        return (
+            f"Generate a detailed, comprehensive study roadmap for:\n"
+            f"- Target: {goal.target_role} at {goal.target_company}\n"
+            f"- Description: {goal.goal_text}\n"
+            f"- Duration: {goal.duration_months} months\n"
+            f"- Daily study time: {goal.daily_study_hours} hours\n"
+            f"- Skill level: {goal.skill_level or 'beginner'}\n"
+            f"- Weak areas: {goal.weak_areas or 'none specified'}\n\n"
+            f"REQUIREMENTS:\n"
+            f"1. Generate 6-10 specific, actionable tasks per day (42-70 per week).\n"
+            f"2. Tasks must be VERY DETAILED — not 'Study math' but 'Solve 25 problems on Quadratic Equations: factorization, completing the square, discriminant, word problems'.\n"
+            f"3. Cover the actual syllabus topics relevant to this exam/role — break down each subject into specific chapters/subtopics.\n"
+            f"4. Include concrete resources where applicable (e.g., 'Read Chapter 4: Cell Division — mitosis, meiosis, differences').\n"
+            f"5. Mix categories: study (learning concepts), practice (solving problems), review (revision), mock tests.\n"
+            f"6. Each task must have a specific time_estimate in minutes (15-120). Sum per day should roughly equal {goal.daily_study_hours * 60} min.\n"
+            f"7. Progress from fundamentals to advanced. Factor in weak areas: {goal.weak_areas or 'general coverage'}.\n"
+        )
 
 
     async def delete(self, db: AsyncSession, user) -> None:

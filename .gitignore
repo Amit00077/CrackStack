@@ -34,3 +34,8 @@ coverage/
 
 # Docker
 .docker/
+
+# Project files
+Crackstack_Interview_Questions.pdf
+PROJECT_REFERENCE.md
+generate_questions_pdf.py

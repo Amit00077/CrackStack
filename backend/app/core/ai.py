@@ -23,7 +23,7 @@ async def get_active_ai_client(
             api_key=provider.api_key,
             base_url=provider.base_url,
         )
-        return client, provider.active_model, 4096
+        return client, provider.active_model, 8192
     except Exception as exc:
         logger.warning("Failed to get active AI client: %s", exc)
         return None, None, None

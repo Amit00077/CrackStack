@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import date, timedelta
 
 import pytest
@@ -163,7 +162,7 @@ async def test_reorder_weeks(db_session: AsyncSession, test_user):
 
 
 @pytest.mark.asyncio
-async def test_build_prompt_returns_json_with_goal_data(db_session: AsyncSession, test_user):
+async def test_build_prompt_contains_goal_data(db_session: AsyncSession, test_user):
     goal = await goal_repository.create(
         db_session, user_id=test_user.id, goal_text="Master Python", target_company="Co",
         target_role="Python Dev", duration_months=4, daily_study_hours=3,
@@ -171,8 +170,9 @@ async def test_build_prompt_returns_json_with_goal_data(db_session: AsyncSession
         start_date=date.today(), target_date=date.today() + timedelta(days=120),
     )
     prompt = roadmap_service._build_prompt(goal)
-    parsed = json.loads(prompt)
-    assert parsed["goal_text"] == "Master Python"
-    assert parsed["target_role"] == "Python Dev"
-    assert parsed["duration_months"] == 4
-    assert "async" in parsed["weak_areas"]
+    assert "Master Python" in prompt
+    assert "Python Dev" in prompt
+    assert "4 months" in prompt or "4 months" in prompt
+    assert "weak_areas" in prompt or "async" in prompt or "testing" in prompt
+    assert "6-10" in prompt
+    assert "detailed" in prompt.lower()
