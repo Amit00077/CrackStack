@@ -110,7 +110,9 @@ def mock_redis(monkeypatch):
     monkeypatch.setattr("app.core.redis.is_token_blacklisted", mock_is_blacklisted)
     monkeypatch.setattr("app.core.redis.blacklist_token", mock_blacklist)
     monkeypatch.setattr("app.core.redis.get_redis", mock_get_redis)
-    monkeypatch.setattr("app.api.v1.auth.get_redis", mock_get_redis)
+    # These modules import the functions by name, so patch them where used.
+    monkeypatch.setattr("app.api.deps.is_token_blacklisted", mock_is_blacklisted)
+    monkeypatch.setattr("app.services.auth.blacklist_token", mock_blacklist)
     monkeypatch.setattr("app.core.security._get_rsa_key", lambda _: None)
 
     return blacklisted

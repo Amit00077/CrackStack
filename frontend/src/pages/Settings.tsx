@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { client } from "../api/client";
+import { usersApi } from "../api/users";
+import type { NotificationPreference, NotificationPreferenceUpdate } from "../types/notification";
 import { goalsApi } from "../api/goals";
 import { Button } from "../components/ui/Button";
 import { Modal } from "../components/ui/Modal";
@@ -28,11 +30,30 @@ function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) =>
   );
 }
 
+// Defined at module level: declared inside Settings they were new component
+// types on every render, so React remounted every input and it lost focus
+// after each keystroke.
+function SectionCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <section className={`card p-5 sm:p-6 ${className}`}>{children}</section>;
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h3 className="mb-5 text-base font-bold text-surface-900 flex items-center gap-2">{children}</h3>;
+}
+
+function apiErrorMessage(err: unknown, fallback: string): string {
+  const data = (err as { response?: { data?: { details?: unknown; detail?: unknown } } })?.response?.data;
+  if (typeof data?.details === "string") return data.details;
+  if (typeof data?.detail === "string") return data.detail;
+  return fallback;
+}
+
 export function Settings() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const setUserTimezone = useAuthStore((s) => s.setTimezone);
   const toast = useToast();
 
   const { data: goal } = useQuery({
@@ -43,13 +64,31 @@ export function Settings() {
 
   const [displayName, setDisplayName] = useState(user?.full_name || "");
   const [avatarUrl, setAvatarUrl] = useState(user?.avatar_url || "");
-  const [emailNotif, setEmailNotif] = useState(true);
-  const [pushNotif, setPushNotif] = useState(true);
-  const [dailyReminder, setDailyReminder] = useState(true);
-  const [weeklyReport, setWeeklyReport] = useState(false);
-  const [timezone, setTimezone] = useState(
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
+  // Preferences used to live only in local state and were never loaded or saved.
+  const { data: prefs } = useQuery({
+    queryKey: ["preferences"],
+    queryFn: usersApi.getPreferences,
+  });
+  const savePrefsMutation = useMutation({
+    mutationFn: (data: NotificationPreferenceUpdate) => usersApi.updatePreferences(data),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["preferences"], saved);
+      if (saved.timezone) setUserTimezone(saved.timezone);
+    },
+    onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: ["preferences"] });
+      toast.error(apiErrorMessage(err, "Failed to save preferences"));
+    },
+  });
+  const updatePref = (data: NotificationPreferenceUpdate) => {
+    // Optimistic so toggles feel instant; rolled back on error via refetch.
+    queryClient.setQueryData<NotificationPreference>(["preferences"], (old) =>
+      old ? { ...old, ...data } : old,
+    );
+    savePrefsMutation.mutate(data);
+  };
+  const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timezone = prefs?.timezone && prefs.timezone !== "UTC" ? prefs.timezone : browserTimezone;
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
@@ -77,7 +116,7 @@ export function Settings() {
   });
 
   const changePasswordMutation = useMutation({
-    mutationFn: (data: { old_password: string; new_password: string }) =>
+    mutationFn: (data: { current_password: string; new_password: string }) =>
       client.post("/auth/change-password", data),
     onSuccess: () => {
       toast.success("Password changed");
@@ -85,7 +124,7 @@ export function Settings() {
       setNewPassword("");
       setConfirmNewPassword("");
     },
-    onError: () => toast.error("Failed to change password"),
+    onError: (err) => toast.error(apiErrorMessage(err, "Failed to change password")),
   });
 
   const deleteAccountMutation = useMutation({
@@ -115,7 +154,7 @@ export function Settings() {
       return;
     }
     changePasswordMutation.mutate({
-      old_password: oldPassword,
+      current_password: oldPassword,
       new_password: newPassword,
     });
   };
@@ -154,22 +193,27 @@ export function Settings() {
     navigate("/onboarding");
   };
 
+  const [regenerating, setRegenerating] = useState(false);
   const handleRegenerateRoadmap = async () => {
+    setRegenerating(true);
     try {
-      await client.post("/goals/regenerate-roadmap");
-      toast.success("Roadmap regeneration started");
-    } catch {
-      toast.error("Failed to regenerate roadmap");
+      const { data } = await client.post<{ ai_generated?: boolean | null }>(
+        "/goals/regenerate-roadmap",
+        undefined,
+        { timeout: 120_000 },
+      );
+      queryClient.invalidateQueries();
+      if (data.ai_generated === false) {
+        toast.info("AI is unavailable, so a generic template plan was created. Try again later for a personalised plan.");
+      } else {
+        toast.success("Roadmap regenerated");
+      }
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Failed to regenerate roadmap"));
+    } finally {
+      setRegenerating(false);
     }
   };
-
-  const SectionCard = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => (
-    <section className={`card p-5 sm:p-6 ${className}`}>{children}</section>
-  );
-
-  const SectionTitle = ({ children }: { children: React.ReactNode }) => (
-    <h3 className="mb-5 text-base font-bold text-surface-900 flex items-center gap-2">{children}</h3>
-  );
 
   return (
     <div className="mx-auto max-w-2xl space-y-6 animate-fade-in">
@@ -233,17 +277,30 @@ export function Settings() {
           Notification Preferences
         </SectionTitle>
         <div className="space-y-4">
-          {[
-            { label: "Email notifications", value: emailNotif, set: setEmailNotif },
-            { label: "Push notifications", value: pushNotif, set: setPushNotif },
-            { label: "Daily reminder", value: dailyReminder, set: setDailyReminder },
-            { label: "Weekly report", value: weeklyReport, set: setWeeklyReport },
-          ].map(({ label, value, set }) => (
+          {([
+            { label: "Email notifications", key: "email_notifications" },
+            { label: "Push notifications", key: "push_notifications" },
+            { label: "Daily reminder", key: "daily_reminder" },
+            { label: "Weekly report", key: "weekly_report_enabled" },
+          ] as const).map(({ label, key }) => (
             <label key={label} className="flex items-center justify-between py-0.5">
               <span className="text-sm font-medium text-surface-700">{label}</span>
-              <Toggle value={value} onChange={set} />
+              <Toggle
+                value={prefs?.[key] ?? false}
+                onChange={(v) => updatePref({ [key]: v })}
+              />
             </label>
           ))}
+          <label className="flex items-center justify-between py-0.5">
+            <span className="text-sm font-medium text-surface-700">Reminder time</span>
+            <input
+              type="time"
+              value={prefs?.reminder_time ?? "09:00"}
+              onChange={(e) => e.target.value && updatePref({ reminder_time: e.target.value })}
+              className="input-field w-32"
+              disabled={!prefs?.daily_reminder}
+            />
+          </label>
         </div>
       </SectionCard>
 
@@ -256,7 +313,7 @@ export function Settings() {
         </SectionTitle>
         <select
           value={timezone}
-          onChange={(e) => setTimezone(e.target.value)}
+          onChange={(e) => updatePref({ timezone: e.target.value })}
           className="input-field"
         >
           {Intl.supportedValuesOf("timeZone").map((tz) => (
@@ -354,6 +411,9 @@ export function Settings() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
                 Edit Goal
+              </Button>
+              <Button variant="outline" size="sm" onClick={handleRegenerateRoadmap} isLoading={regenerating}>
+                Regenerate Roadmap
               </Button>
               <Button variant="outline" size="sm" onClick={handleReopenOnboarding}>
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

@@ -8,11 +8,11 @@ from pydantic import BaseModel
 
 class AuditLogResponse(BaseModel):
     id: str
-    user_id: str
+    user_id: Optional[str] = None  # nullable in the DB (SET NULL on user delete)
     action: str
     resource: str
     resource_id: Optional[str] = None
-    details: Optional[Dict[str, Any]] = None
+    details: Optional[Any] = None
     ip_address: Optional[str] = None
     user_agent: Optional[str] = None
     created_at: datetime

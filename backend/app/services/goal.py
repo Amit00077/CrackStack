@@ -4,11 +4,14 @@ from datetime import date, datetime, timezone
 
 from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.goal import Goal
 from app.repositories.goal import goal_repository
 from app.repositories.user import user_repository
+from app.services.plan_builder import retire_active_plan
+from app.utils.timezone import local_today
 
 
 class GoalService:
@@ -22,23 +25,42 @@ class GoalService:
         active = await goal_repository.get_active_by_user(db, user_id)
         if active:
             active.is_active = False
-            await db.flush()
-        start_date = data.get("start_date", date.today())
+        # A new goal replaces the old plan entirely. Leaving the old roadmap
+        # active produced two active roadmaps once the new one was generated,
+        # which made every roadmap/tasks endpoint fail for the user.
+        # retire_active_plan also removes the old plan's unfinished upcoming
+        # daily tasks so they don't mix with the new plan's.
+        await retire_active_plan(db, user_id)
+        await db.flush()
+        start_date = data.get("start_date") or local_today()
         duration = data["duration_months"]
-        target_date = start_date + relativedelta(months=+duration)
-        goal = await goal_repository.create(
-            db,
-            user_id=user_id,
-            goal_text=data["goal_text"],
-            target_company=data["target_company"],
-            target_role=data["target_role"],
-            duration_months=duration,
-            daily_study_hours=data["daily_study_hours"],
-            skill_level=data["skill_level"],
-            weak_areas=data.get("weak_areas", []),
-            start_date=start_date,
-            target_date=target_date,
-        )
+        # Honour an explicit target date (onboarding asks for one); it used to
+        # be replaced by start + rounded months, moving the user's deadline.
+        target_date = data.get("target_date")
+        if not target_date or target_date <= start_date:
+            target_date = start_date + relativedelta(months=+duration)
+        try:
+            goal = await goal_repository.create(
+                db,
+                user_id=user_id,
+                goal_text=data["goal_text"],
+                target_company=data["target_company"],
+                target_role=data["target_role"],
+                duration_months=duration,
+                daily_study_hours=data["daily_study_hours"],
+                skill_level=data["skill_level"],
+                weak_areas=data.get("weak_areas", []),
+                start_date=start_date,
+                target_date=target_date,
+            )
+        except IntegrityError:
+            # Another request created a goal for this user at the same time
+            # (unique active-goal index). Report it instead of a 500.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"error": "Conflict", "code": "GOAL_CREATION_IN_PROGRESS",
+                        "details": "A goal is already being created for this account. Please refresh."},
+            )
         return goal
 
     async def update_goal(self, db: AsyncSession, goal_id: str, user_id: str, data: dict) -> Goal:

@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { onboardingApi } from "../api/onboarding";
 import { Button } from "../components/ui/Button";
 import { Skeleton } from "../components/ui/Skeleton";
+import { useToast } from "../components/ui/Toast";
+import { localDateString } from "../utils/timezone";
 
 const SKILL_LEVELS = ["Beginner", "Intermediate", "Advanced"] as const;
 
@@ -21,6 +23,11 @@ const QUICK_DATES = [
   { label: "6 Months", days: 180 },
   { label: "1 Year", days: 365 },
 ] as const;
+
+/** YYYY-MM-DD, `days` from today in the user's timezone. */
+function addDays(days: number): string {
+  return localDateString(new Date(Date.now() + days * 86_400_000));
+}
 
 type OnboardingStep = "goal" | "level" | "hours" | "date" | "notes";
 
@@ -55,6 +62,9 @@ function StepIndicator({ current, total }: { current: number; total: number }) {
 
 export function Onboarding() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [replacingGoal, setReplacingGoal] = useState(false);
   const [step, setStep] = useState<OnboardingStep>("goal");
   const [form, setForm] = useState<OnboardingState>({
     goal: "",
@@ -81,7 +91,13 @@ export function Onboarding() {
         target_date: form.targetDate,
         notes: form.notes || undefined,
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (data.ai_generated === false) {
+        toast.info("AI is unavailable, so a generic template plan was created. You can regenerate it later from Settings.");
+      }
+      // The old goal/roadmap/tasks are cached for 5 minutes; drop them so the
+      // pages show the plan that was just created.
+      queryClient.invalidateQueries();
       navigate("/roadmap", { replace: true });
     },
     onError: (err: unknown) => {
@@ -137,6 +153,14 @@ export function Onboarding() {
           setError("Please select a target date");
           return false;
         }
+        if (form.targetDate < addDays(1)) {
+          setError("Please pick a date in the future");
+          return false;
+        }
+        if (form.targetDate > addDays(3 * 365)) {
+          setError("Please pick a date within the next 3 years");
+          return false;
+        }
         return true;
       default:
         return true;
@@ -160,7 +184,9 @@ export function Onboarding() {
     );
   }
 
-  if (existingGoal) {
+  // Users could never replace their goal: this screen sent them to Settings,
+  // and Settings' "Recreate Goal" sent them back here.
+  if (existingGoal && !replacingGoal) {
     return (
       <div className="mx-auto max-w-2xl animate-fade-in">
         <div className="card p-8 sm:p-10 text-center">
@@ -170,9 +196,12 @@ export function Onboarding() {
             </svg>
           </div>
           <h2 className="mb-2 text-xl font-bold text-surface-900">You already have an active goal</h2>
-          <p className="mb-6 text-sm text-surface-500">You can view your roadmap or change your goal in settings.</p>
+          <p className="mb-6 text-sm text-surface-500">
+            Starting a new goal replaces your current goal and roadmap. Completed tasks stay in your history.
+          </p>
           <div className="flex justify-center gap-3">
             <Button variant="secondary" onClick={() => navigate("/roadmap")}>View Roadmap</Button>
+            <Button variant="outline" onClick={() => setReplacingGoal(true)}>Start a New Goal</Button>
             <Button onClick={() => navigate("/")}>Go to Dashboard</Button>
           </div>
         </div>
@@ -275,6 +304,8 @@ export function Onboarding() {
             <div className="mb-4">
               <input
                 type="date"
+                min={addDays(1)}
+                max={addDays(3 * 365)}
                 value={form.targetDate}
                 onChange={(e) => updateField("targetDate", e.target.value)}
                 className="input-field text-base py-3"
@@ -284,9 +315,7 @@ export function Onboarding() {
 
             <div className="flex flex-wrap gap-2">
               {QUICK_DATES.map((opt) => {
-                const d = new Date();
-                d.setDate(d.getDate() + opt.days);
-                const dateStr = d.toISOString().split("T")[0];
+                const dateStr = addDays(opt.days);
                 return (
                   <button
                     key={opt.label}

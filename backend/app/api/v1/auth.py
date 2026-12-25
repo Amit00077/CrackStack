@@ -6,10 +6,8 @@ from datetime import date
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, oauth2_scheme
 from app.core.database import get_db
-from app.core.redis import blacklist_token, get_redis
-from app.core.security import decode_token
 from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -26,8 +24,10 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserResponse
 from app.services.auth import auth_service
+from app.services.user import user_service
 from app.services.roadmap import sync_active_week
 from app.services.task import task_service
+from app.utils.timezone import local_today
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ async def login(
     try:
         goal = await task_service.get_active_goal(db, user.id)
         if goal:
-            await sync_active_week(db, user.id, goal.id, date.today())
+            await sync_active_week(db, user.id, goal.id, local_today())
     except Exception:
         logger.warning("Failed to sync active week during login", exc_info=True)
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
@@ -81,11 +81,12 @@ async def logout(
     request: LogoutRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    access_token: str = Depends(oauth2_scheme),
 ) -> dict:
-    payload = decode_token(request.refresh_token)
-    if payload and payload.get("type") == "refresh":
-        r = await get_redis()
-        await r.setex(f"revoked:refresh:{payload['sub']}:{payload.get('jti', '')}", 86400 * 30, "1")
+    # Revokes the refresh token in the DB (which /auth/refresh now checks) and
+    # blacklists the current access token. Previously this wrote a Redis key
+    # nothing ever read, and crashed with a 500 when Redis was unavailable.
+    await auth_service.logout(db, current_user.id, access_token, request.refresh_token)
     return {"message": "Logged out successfully"}
 
 
@@ -98,13 +99,15 @@ async def forgot_password(
     return {"message": "If email exists, reset link sent"}
 
 
-@router.post("/reset-password", response_model=TokenResponse)
+@router.post("/reset-password")
 async def reset_password(
     request: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
-    access_token, refresh_token = await auth_service.reset_password(db, request.token, request.new_password)
-    return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+) -> dict:
+    # The service returns nothing; unpacking it into two tokens made every
+    # successful reset fail with a 500. The UI sends the user to log in anyway.
+    await auth_service.reset_password(db, request.token, request.new_password)
+    return {"message": "Password has been reset. Please log in."}
 
 
 @router.post("/verify-email")
@@ -122,14 +125,15 @@ async def resend_verification(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     await auth_service.resend_verification(db, request.email)
-    return {"message": "Verification email resent"}
+    return {"message": "If the account exists and is unverified, a verification email was sent"}
 
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> UserResponse:
-    return UserResponse.model_validate(current_user)
+    return await user_service.to_response(db, current_user)
 
 
 @router.post("/change-password")

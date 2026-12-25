@@ -4,6 +4,7 @@ from datetime import date
 
 from app.models.user import User
 from app.services.task import task_service as ts
+from app.utils.timezone import local_today
 
 
 def _user_id(user: User) -> str:
@@ -17,14 +18,14 @@ class DailyTaskService:
 
     async def get_by_date_range(self, db, user: User, start_date: date | None, end_date: date | None) -> list:
         if start_date is None:
-            start_date = date.today()
+            start_date = local_today()
         if end_date is None:
             end_date = start_date
         return await ts.get_tasks_by_date_range(db, _user_id(user), start_date, end_date)
 
     async def create(self, db, user: User, request) -> object:
         data = request.model_dump()
-        data["task_date"] = data.pop("assigned_date", date.today())
+        data["task_date"] = data.pop("assigned_date", local_today())
         if data.get("is_ad_hoc"):
             data["source"] = "ad-hoc"
         return await ts.create_task(db, _user_id(user), data)

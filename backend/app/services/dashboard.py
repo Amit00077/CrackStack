@@ -8,11 +8,12 @@ from app.repositories.goal import goal_repository
 from app.repositories.progress import progress_repository
 from app.repositories.task import daily_task_repository
 from app.services.task import task_service
+from app.utils.timezone import local_today
 
 
 class DashboardService:
     async def get_dashboard(self, db: AsyncSession, user_id: str) -> dict:
-        today = date.today()
+        today = local_today()
         goal = await goal_repository.get_active_by_user(db, user_id)
         streak_obj = await progress_repository.get_streak(db, user_id)
         snapshots = await progress_repository.get_recent_snapshots(db, user_id, days=30)

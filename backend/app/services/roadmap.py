@@ -15,119 +15,9 @@ from app.models.roadmap import Roadmap, RoadmapWeek, RoadmapTask
 from app.repositories.goal import goal_repository
 from app.repositories.roadmap import roadmap_repository, roadmap_week_repository, roadmap_task_repository
 from app.repositories.user import user_repository
-from app.utils.timezone import get_week_start_from_goal
+from app.utils.timezone import local_today, get_week_start_from_goal
 
 logger = logging.getLogger(__name__)
-
-
-async def _call_ai_api(prompt: str, db: AsyncSession) -> dict:
-    client, model, max_tokens = await get_active_ai_client(db)
-    if not client:
-        logger.warning("No active AI provider, using fallback template")
-        return _fallback_roadmap()
-
-    system_msg = (
-        "You are an expert study roadmap generator. "
-        "Generate VERY DETAILED, specific weekly study plans. "
-        "Each week must contain 42-70 tasks (6-10 per day). "
-        "Tasks must be concrete and actionable — include actual topic names, "
-        "chapter references, specific problem types, and subtopics. "
-        "Return ONLY valid JSON matching this schema: "
-        '{"weeks": [{"week_number": int, "title": str, "description": str, '
-        '"tasks": [{"task_text": str, "category": "study"|"practice"|"project"|"review", '
-        '"time_estimate": int}]}]}'
-    )
-
-    try:
-        kwargs = dict(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": prompt},
-            ],
-            max_tokens=max_tokens,
-            temperature=0.7,
-            response_format={"type": "json_object"},
-        )
-        resp = await client.chat.completions.create(**kwargs)
-        raw = resp.choices[0].message.content
-        parsed = json.loads(raw)
-        if "weeks" not in parsed or not isinstance(parsed["weeks"], list):
-            raise ValueError("Response missing 'weeks' array")
-        return parsed
-    except Exception as exc:
-        logger.warning("AI call failed, using fallback: %s", exc)
-        return _fallback_roadmap()
-
-
-def _fallback_roadmap() -> dict:
-    week_templates = [
-        {
-            "title": "Fundamentals & Core Concepts",
-            "description": "Build a strong foundation with essential topics",
-            "tasks": [
-                {"task_text": "Read and summarize Chapter 1: Introduction to core concepts", "category": "study", "time_estimate": 60},
-                {"task_text": "Solve 20 practice problems on basic principles", "category": "practice", "time_estimate": 45},
-                {"task_text": "Create concept maps for each major topic covered", "category": "study", "time_estimate": 30},
-                {"task_text": "Review key formulas, definitions, and theorems", "category": "review", "time_estimate": 30},
-                {"task_text": "Attempt a short quiz (20 questions) on fundamentals", "category": "practice", "time_estimate": 40},
-                {"task_text": "Identify and note down difficult areas for focused revision", "category": "review", "time_estimate": 20},
-                {"task_text": "Watch tutorial videos on the 3 most important topics", "category": "study", "time_estimate": 45},
-                {"task_text": "Solve 10 application-based problems on real-world scenarios", "category": "practice", "time_estimate": 50},
-            ],
-        },
-        {
-            "title": "Intermediate Topics & Application",
-            "description": "Deepen understanding through applied learning",
-            "tasks": [
-                {"task_text": "Study intermediate-level topics with detailed notes", "category": "study", "time_estimate": 60},
-                {"task_text": "Solve 25 problems of varying difficulty on core topics", "category": "practice", "time_estimate": 60},
-                {"task_text": "Complete a topic-wise practice test (30 questions)", "category": "practice", "time_estimate": 45},
-                {"task_text": "Review incorrect answers and note down mistakes", "category": "review", "time_estimate": 30},
-                {"task_text": "Study advanced concepts building on week 1 foundation", "category": "study", "time_estimate": 50},
-                {"task_text": "Practice time-bound problem solving (20 mins per set)", "category": "practice", "time_estimate": 40},
-                {"task_text": "Create summary sheets for quick revision", "category": "review", "time_estimate": 30},
-                {"task_text": "Attempt a mock test covering all topics so far", "category": "practice", "time_estimate": 60},
-            ],
-        },
-        {
-            "title": "Advanced Topics & Problem Solving",
-            "description": "Master complex concepts and high-weightage areas",
-            "tasks": [
-                {"task_text": "Study high-weightage topics in depth with examples", "category": "study", "time_estimate": 60},
-                {"task_text": "Solve 30 advanced problems including previous year questions", "category": "practice", "time_estimate": 60},
-                {"task_text": "Take a full-length sectional test (50 questions)", "category": "practice", "time_estimate": 60},
-                {"task_text": "Analyze test results — categorize errors by topic", "category": "review", "time_estimate": 30},
-                {"task_text": "Re-study weak areas identified from test analysis", "category": "study", "time_estimate": 45},
-                {"task_text": "Practice speed-building exercises (solve 15 problems in 20 min)", "category": "practice", "time_estimate": 30},
-                {"task_text": "Revise all formulas, shortcuts, and tricks", "category": "review", "time_estimate": 30},
-                {"task_text": "Attempt a second sectional test and compare scores", "category": "practice", "time_estimate": 60},
-            ],
-        },
-        {
-            "title": "Revision, Mock Tests & Final Preparation",
-            "description": "Consolidate learning and build exam readiness",
-            "tasks": [
-                {"task_text": "Revise all topics using summary notes and flashcards", "category": "review", "time_estimate": 60},
-                {"task_text": "Take a full-length mock test under timed conditions", "category": "practice", "time_estimate": 120},
-                {"task_text": "Analyze mock test performance — topic-wise strengths/weaknesses", "category": "review", "time_estimate": 45},
-                {"task_text": "Targeted practice on the 3 weakest topics", "category": "practice", "time_estimate": 60},
-                {"task_text": "Review high-priority concepts and frequently asked questions", "category": "study", "time_estimate": 45},
-                {"task_text": "Take a second full-length mock test and track improvement", "category": "practice", "time_estimate": 120},
-                {"task_text": "Final revision of key formulas, shortcuts, and strategies", "category": "review", "time_estimate": 30},
-                {"task_text": "Relax and plan exam-day strategy (time management, question selection)", "category": "review", "time_estimate": 20},
-            ],
-        },
-    ]
-    weeks = []
-    for w, template in enumerate(week_templates, start=1):
-        weeks.append({
-            "week_number": w,
-            "title": f"Week {w}: {template['title']}",
-            "description": template["description"],
-            "tasks": template["tasks"],
-        })
-    return {"weeks": weeks}
 
 
 class RoadmapService:
@@ -144,57 +34,13 @@ class RoadmapService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error": "Not Found", "code": "GOAL_NOT_FOUND", "details": "Goal not found"},
             )
-        existing_active = await roadmap_repository.get_active_by_user(db, user_id)
-        if existing_active:
-            existing_active.is_active = False
-            await db.flush()
-        prompt = self._build_prompt(goal)
-        try:
-            ai_response = await _call_ai_api(prompt, db)
-        except Exception as exc:
-            logger.warning("AI call failed, using fallback template: %s", exc)
-            ai_response = await _call_ai_api("", db)
-        roadmap = await roadmap_repository.create(
-            db,
-            user_id=user_id,
-            goal_id=goal_id,
-            title=f"Roadmap to {goal.target_role} at {goal.target_company}",
-            description=f"Study plan for {goal.goal_text}",
-            weeks_count=len(ai_response.get("weeks", [])),
-        )
-        for week_data in ai_response.get("weeks", []):
-            week_start = get_week_start_from_goal(goal.start_date, week_data["week_number"])
-            week = await roadmap_week_repository.create(
-                db,
-                roadmap_id=roadmap.id,
-                week_number=week_data["week_number"],
-                title=week_data["title"],
-                description=week_data.get("description", ""),
-                sort_order=week_data["week_number"],
-                start_date=week_start,
-                status="pending",
-            )
-            tasks = week_data.get("tasks", [])
-            created_tasks = await roadmap_task_repository.bulk_create(db, week.id, tasks)
-            for i, rt in enumerate(created_tasks):
-                day_offset = getattr(rt, "day_offset", None)
-                if day_offset is None:
-                    day_offset = i + 1
-                if not (1 <= day_offset <= 7):
-                    day_offset = i + 1
-                assigned = week_start + timedelta(days=day_offset - 1)
-                rt.day_offset = day_offset
-                rt.assigned_date = assigned
-                rt.goal_id = goal_id
-                rt.user_id = user_id
-            await db.flush()
-        query = (
-            select(Roadmap)
-            .options(joinedload(Roadmap.weeks).joinedload(RoadmapWeek.tasks))
-            .filter_by(id=roadmap.id)
-        )
-        result = await db.execute(query)
-        return result.unique().scalar_one_or_none()
+        from app.services.plan_builder import build_plan_for_goal  # avoid import cycle
+
+        roadmap, ai_generated, _ = await build_plan_for_goal(db, user_id, goal)
+        # Not a DB column: exposed on RoadmapResponse so the UI can say when
+        # the generic template was used because the AI was unavailable.
+        roadmap.ai_generated = ai_generated
+        return roadmap
 
     async def get_roadmap(self, db: AsyncSession, user_id: str) -> Roadmap | None:
         roadmap = await roadmap_repository.get_active_by_user(db, user_id)
@@ -279,17 +125,20 @@ class RoadmapService:
     async def reorder_weeks_internal(self, db: AsyncSession, user_id: str, items: list[dict]) -> list[RoadmapWeek]:
         if not items:
             return []
-        first = await roadmap_week_repository.get(db, id=items[0]["id"])
-        if not first:
+        # Every week in the request must belong to the same roadmap owned by
+        # this user; checking only the first item let callers slip in weeks
+        # from other users' roadmaps.
+        ids = {item["id"] for item in items}
+        result = await db.execute(
+            select(RoadmapWeek.id, RoadmapWeek.roadmap_id)
+            .join(Roadmap, Roadmap.id == RoadmapWeek.roadmap_id)
+            .where(RoadmapWeek.id.in_(ids), Roadmap.user_id == user_id)
+        )
+        owned = result.all()
+        if len(owned) != len(ids) or len({row.roadmap_id for row in owned}) != 1:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error": "Not Found", "code": "WEEK_NOT_FOUND", "details": "Week not found"},
-            )
-        roadmap = await roadmap_repository.get(db, id=first.roadmap_id, user_id=user_id)
-        if not roadmap:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error": "Not Found", "code": "ROADMAP_NOT_FOUND", "details": "Roadmap not found"},
             )
         return await roadmap_week_repository.reorder(db, items)
 
@@ -374,32 +223,35 @@ class RoadmapService:
             sort_order=len(tasks),
         )
 
-    async def update_task(self, db: AsyncSession, user, task_id: str, request) -> RoadmapTask:
-        data = request.model_dump(exclude_unset=True) if hasattr(request, "model_dump") else dict(request)
-        task = await roadmap_task_repository.get(db, id=task_id)
+    async def _get_owned_task(self, db: AsyncSession, user_id: str, task_id: str) -> RoadmapTask:
+        """Return the roadmap task only if it belongs to one of the user's roadmaps.
+
+        Responds 404 (not 403) for tasks owned by someone else so that task IDs
+        of other users cannot be probed.
+        """
+        result = await db.execute(
+            select(RoadmapTask)
+            .join(RoadmapWeek, RoadmapWeek.id == RoadmapTask.week_id)
+            .join(Roadmap, Roadmap.id == RoadmapWeek.roadmap_id)
+            .where(RoadmapTask.id == task_id, Roadmap.user_id == user_id)
+        )
+        task = result.scalar_one_or_none()
         if not task:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error": "Not Found", "code": "TASK_NOT_FOUND", "details": "Roadmap task not found"},
             )
+        return task
+
+    async def update_task(self, db: AsyncSession, user, task_id: str, request) -> RoadmapTask:
+        uid = user.id if hasattr(user, "id") else user
+        data = request.model_dump(exclude_unset=True) if hasattr(request, "model_dump") else dict(request)
+        task = await self._get_owned_task(db, uid, task_id)
         return await roadmap_task_repository.update(db, task, **data)
 
     async def delete_task(self, db: AsyncSession, user, task_id: str) -> None:
         uid = user.id if hasattr(user, "id") else user
-        task = await roadmap_task_repository.get(db, id=task_id)
-        if not task:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error": "Not Found", "code": "TASK_NOT_FOUND", "details": "Roadmap task not found"},
-            )
-        week = await roadmap_week_repository.get(db, id=task.week_id)
-        if week:
-            roadmap = await roadmap_repository.get(db, id=week.roadmap_id, user_id=uid)
-            if not roadmap:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail={"error": "Not Found", "code": "ROADMAP_NOT_FOUND", "details": "Roadmap not found"},
-                )
+        task = await self._get_owned_task(db, uid, task_id)
         await roadmap_task_repository.delete(db, task)
 
 
@@ -410,7 +262,7 @@ async def sync_active_week(
     today: date | None = None,
 ) -> None:
     if today is None:
-        today = date.today()
+        today = local_today()
     goal = await goal_repository.get(db, id=goal_id, user_id=user_id)
     if not goal:
         return

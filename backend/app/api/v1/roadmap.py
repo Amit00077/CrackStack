@@ -7,6 +7,7 @@ from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.roadmap import (
+    GenerateRoadmapRequest,
     ReorderRequest,
     RoadmapResponse,
     RoadmapTaskCreate,
@@ -23,11 +24,11 @@ router = APIRouter(prefix="/roadmap", tags=["roadmap"])
 
 @router.post("/generate", response_model=RoadmapResponse)
 async def generate_roadmap(
-    body: dict,
+    body: GenerateRoadmapRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> RoadmapResponse:
-    roadmap = await roadmap_service.generate(db, current_user, body["goal_id"])
+    roadmap = await roadmap_service.generate(db, current_user, body.goal_id)
     return RoadmapResponse.model_validate(roadmap)
 
 

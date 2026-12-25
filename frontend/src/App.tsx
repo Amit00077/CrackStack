@@ -17,6 +17,7 @@ import { ResetPassword } from "./pages/ResetPassword";
 import { RoadmapPage } from "./pages/RoadmapPage";
 import { AdminProviders } from "./pages/AdminProviders";
 import { Settings } from "./pages/Settings";
+import { VerifyEmail } from "./pages/VerifyEmail";
 import { useAuthStore } from "./store/authStore";
 
 function App() {
@@ -33,6 +34,7 @@ function App() {
         <Route path="/register" element={<Register />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
         <Route element={<AppLayout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/onboarding" element={<Onboarding />} />

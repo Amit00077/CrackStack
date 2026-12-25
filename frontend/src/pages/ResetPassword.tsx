@@ -29,9 +29,10 @@ export function ResetPassword() {
 
     setIsLoading(true);
     try {
+      // The API field is new_password; sending "password" was always rejected (422).
       await client.post("/auth/reset-password", {
         token,
-        password,
+        new_password: password,
       });
       navigate("/login", { replace: true });
     } catch {

@@ -19,6 +19,10 @@ async def chat_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Check ownership before streaming starts: once the 200 headers are sent
+    # an error can only cut the stream off.
+    if request.session_id:
+        await chat_service.get_session(db, current_user, request.session_id)
     return StreamingResponse(
         chat_service.stream_response(db, current_user, request.message, request.session_id),
         media_type="text/event-stream",

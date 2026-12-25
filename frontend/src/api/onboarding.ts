@@ -26,9 +26,13 @@ export interface CreateOnboardingRequest {
 export const onboardingApi = {
   create: (data: CreateOnboardingRequest) =>
     client
-      .post<{ phases: { title: string; weeks: any[] }[] }>(
+      .post<{ phases: { title: string; weeks: any[] }[]; ai_generated?: boolean }>(
         "/onboarding/complete",
         data,
+        // AI roadmap generation regularly takes longer than the client's
+        // default 15s. Timing out made users retry while the first request
+        // was still running, creating a second goal and roadmap.
+        { timeout: 120_000 },
       )
       .then((r) => r.data),
 };

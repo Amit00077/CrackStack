@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
+import { useQuery } from "@tanstack/react-query";
+
+import { notificationsApi } from "../../api/notifications";
 import { useAuthStore } from "../../store/authStore";
 
 const adminNavItem = { path: "/admin/providers", label: "Admin", icon: "M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" };
@@ -214,6 +217,16 @@ export function AppLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLoading = useAuthStore((s) => s.isLoading);
 
+  // The badge was hard-coded to 0.
+  const { data: unread } = useQuery({
+    queryKey: ["notifications-unread"],
+    queryFn: notificationsApi.getUnreadCount,
+    enabled: isAuthenticated,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+  const unreadCount = unread?.count ?? 0;
+
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       navigate("/login", { replace: true });
@@ -240,12 +253,12 @@ export function AppLayout() {
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        notificationCount={0}
+        notificationCount={unreadCount}
       />
       <div className="flex flex-1 flex-col min-w-0">
         <Header
           onMenuClick={() => setSidebarOpen(true)}
-          notificationCount={0}
+          notificationCount={unreadCount}
         />
         <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8 animate-fade-in">
           <Outlet />

@@ -14,4 +14,14 @@ export const authApi = {
       .then((r) => r.data),
 
   getMe: () => client.get<User>("/users/me").then((r) => r.data),
+  // Tokens are passed explicitly: the caller clears localStorage right away,
+  // before the request interceptor would get to read them.
+  logout: (accessToken: string, refreshToken: string | null) =>
+    client
+      .post(
+        "/auth/logout",
+        { refresh_token: refreshToken },
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+      )
+      .then((r) => r.data),
 };

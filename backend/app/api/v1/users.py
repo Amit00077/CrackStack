@@ -19,9 +19,10 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 @router.get("/me", response_model=UserResponse)
 async def get_profile(
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> UserResponse:
-    return UserResponse.model_validate(current_user)
+    return await user_service.to_response(db, current_user)
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -31,7 +32,7 @@ async def update_profile(
     current_user: User = Depends(get_current_user),
 ) -> UserResponse:
     user = await user_service.update_profile(db, current_user, update)
-    return UserResponse.model_validate(user)
+    return await user_service.to_response(db, user)
 
 
 @router.get("/me/preferences", response_model=NotificationPreferenceResponse)

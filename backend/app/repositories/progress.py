@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.progress import ProgressSnapshot, UserStreak
 from app.models.daily_task import DailyTask
+from app.utils.timezone import local_today
 
 
 class ProgressRepository:
@@ -61,7 +62,7 @@ class ProgressRepository:
         return streak
 
     async def get_recent_snapshots(self, db: AsyncSession, user_id: str, days: int = 30) -> list[ProgressSnapshot]:
-        cutoff = date.today() - timedelta(days=days)
+        cutoff = local_today() - timedelta(days=days)
         query = (
             select(ProgressSnapshot)
             .filter_by(user_id=user_id)

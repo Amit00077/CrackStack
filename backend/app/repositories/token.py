@@ -15,6 +15,11 @@ from app.models.refresh_token import RefreshToken
 from app.repositories.user import user_repository
 
 
+
+def _aware(dt: datetime) -> datetime:
+    """SQLite returns naive datetimes for timezone=True columns; treat them as UTC."""
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
 class TokenRepository:
     async def create_verification_token(self, db: AsyncSession, user_id: str) -> EmailVerificationToken:
         raw_token = secrets.token_urlsafe(48)
@@ -38,9 +43,12 @@ class TokenRepository:
         token = result.scalar_one_or_none()
         if not token:
             return False
-        if token.expires_at < datetime.now(timezone.utc):
+        if _aware(token.expires_at) < datetime.now(timezone.utc):
             return False
         token.used = True
+        user = await user_repository.get(db, id=token.user_id)
+        if user:
+            user.is_verified = True  # previously only the token was marked used
         await db.flush()
         return True
 
@@ -59,22 +67,23 @@ class TokenRepository:
         token._raw = raw_token
         return token
 
-    async def reset_password(self, db: AsyncSession, token_str: str, new_password: str) -> bool:
+    async def reset_password(self, db: AsyncSession, token_str: str, new_password: str) -> str | None:
+        """Set the new password; returns the user's id, or None if the token is invalid."""
         hashed = hashlib.sha256(token_str.encode()).hexdigest()
         query = select(PasswordResetToken).filter_by(token=hashed, used=False)
         result = await db.execute(query)
         token = result.scalar_one_or_none()
         if not token:
-            return False
-        if token.expires_at < datetime.now(timezone.utc):
-            return False
+            return None
+        if _aware(token.expires_at) < datetime.now(timezone.utc):
+            return None
         user = await user_repository.get(db, id=token.user_id)
         if not user:
-            return False
+            return None
         token.used = True
         user.hashed_password = hash_password(new_password)
         await db.flush()
-        return True
+        return user.id
 
     async def store_refresh_token(self, db: AsyncSession, user_id: str, token_hash: str, expires_at: datetime) -> RefreshToken:
         token = RefreshToken(
@@ -96,6 +105,27 @@ class TokenRepository:
         token.revoked = True
         await db.flush()
         return True
+
+    async def consume_refresh_token(self, db: AsyncSession, token_hash: str, user_id: str) -> bool:
+        """Atomically mark a valid refresh token as used.
+
+        Returns True only if an unrevoked, unexpired token with this hash
+        belonging to ``user_id`` existed. Being a single UPDATE, two concurrent
+        refreshes with the same token cannot both succeed.
+        """
+        result = await db.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.token_hash == token_hash,
+                RefreshToken.user_id == user_id,
+                RefreshToken.revoked == False,  # noqa: E712
+                RefreshToken.expires_at > datetime.now(timezone.utc),
+            )
+            .values(revoked=True)
+            .execution_options(synchronize_session=False)
+        )
+        await db.flush()
+        return result.rowcount == 1
 
     async def revoke_all_user_tokens(self, db: AsyncSession, user_id: str) -> int:
         result = await db.execute(

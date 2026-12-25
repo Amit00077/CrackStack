@@ -31,7 +31,7 @@ class GoogleAuthRequest(BaseModel):
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: Optional[str] = None
 
 
 class ForgotPasswordRequest(BaseModel):

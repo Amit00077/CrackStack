@@ -36,7 +36,10 @@ export interface RoadmapTaskResponse extends RoadmapTask {}
 
 export interface RoadmapWeekResponse extends RoadmapWeek {}
 
-export interface RoadmapResponse extends Roadmap {}
+export interface RoadmapResponse extends Roadmap {
+  /** Set after (re)generation; false means the AI was unavailable and a template was used. */
+  ai_generated?: boolean | null;
+}
 
 export interface RoadmapWeekCreate {
   roadmap_id: string;

@@ -4,11 +4,13 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import List
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+
+_JSONList = JSON().with_variant(JSONB(), "postgresql")
 
 
 class WeeklyReport(Base):
@@ -33,9 +35,9 @@ class WeeklyReport(Base):
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
     completed_tasks: Mapped[int] = mapped_column(Integer, default=0)
     total_tasks: Mapped[int] = mapped_column(Integer, default=0)
-    strengths: Mapped[List[str]] = mapped_column(JSONB, default=[])
-    improvement_areas: Mapped[List[str]] = mapped_column(JSONB, default=[])
-    recommendations: Mapped[List[str]] = mapped_column(JSONB, default=[])
+    strengths: Mapped[List[str]] = mapped_column(_JSONList, default=[])
+    improvement_areas: Mapped[List[str]] = mapped_column(_JSONList, default=[])
+    recommendations: Mapped[List[str]] = mapped_column(_JSONList, default=[])
     ai_generated: Mapped[bool] = mapped_column(Boolean, default=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)

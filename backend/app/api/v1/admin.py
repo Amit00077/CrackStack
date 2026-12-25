@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_superuser
@@ -30,7 +30,7 @@ async def get_audit_logs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_superuser),
 ) -> PaginatedAuditLogs:
-    result = await admin_service.get_audit_logs(db, current_user, skip=skip, limit=limit, user_id=user_id)
+    result = await admin_service.get_audit_logs(db, user_id=user_id, skip=skip, limit=limit)
     return PaginatedAuditLogs(
         items=result["items"],
         total=result["total"],
@@ -52,11 +52,13 @@ async def list_providers(
 
 @router.post("/providers", response_model=AIProviderResponse, status_code=201)
 async def create_provider(
+    request: Request,
     body: AIProviderCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_superuser),
 ) -> AIProviderResponse:
     provider = await ai_provider_service.create_provider(db, body.model_dump())
+    await _audit(db, request, current_user, "provider.create", provider.id, {"name": provider.name})
     return _mask_provider(provider)
 
 
@@ -72,6 +74,7 @@ async def get_provider(
 
 @router.put("/providers/{provider_id}", response_model=AIProviderResponse)
 async def update_provider(
+    request: Request,
     provider_id: str,
     body: AIProviderUpdate,
     db: AsyncSession = Depends(get_db),
@@ -79,20 +82,25 @@ async def update_provider(
 ) -> AIProviderResponse:
     data = {k: v for k, v in body.model_dump().items() if v is not None}
     provider = await ai_provider_service.update_provider(db, provider_id, data)
+    # Record which fields changed, never the API key itself.
+    await _audit(db, request, current_user, "provider.update", provider_id, {"fields": sorted(data)})
     return _mask_provider(provider)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
 async def delete_provider(
+    request: Request,
     provider_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_superuser),
 ) -> None:
     await ai_provider_service.delete_provider(db, provider_id)
+    await _audit(db, request, current_user, "provider.delete", provider_id)
 
 
 @router.post("/providers/active", response_model=AIProviderResponse)
 async def set_active_provider(
+    request: Request,
     body: SetActiveProviderRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_superuser),
@@ -100,6 +108,8 @@ async def set_active_provider(
     provider = await ai_provider_service.set_active_provider(
         db, body.provider_id, active_model=body.active_model
     )
+    await _audit(db, request, current_user, "provider.activate", body.provider_id,
+                 {"active_model": provider.active_model})
     return _mask_provider(provider)
 
 
@@ -112,6 +122,13 @@ async def get_active_provider(
     if not provider:
         return None
     return _mask_provider(provider)
+
+
+async def _audit(db, request: Request, admin: User, action: str, resource_id: str | None, details: dict | None = None) -> None:
+    await admin_service.log_action(
+        db, admin.id, action, "ai_provider", resource_id=resource_id, details=details,
+        ip_address=request.client.host if request.client else None,
+    )
 
 
 def _mask_provider(provider) -> AIProviderResponse:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -38,6 +38,13 @@ class Roadmap(Base):
     )
 
     weeks: Mapped[list[RoadmapWeek]] = relationship("RoadmapWeek", back_populates="roadmap", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index(
+            "ix_unique_active_roadmap_per_user", "user_id", unique=True,
+            postgresql_where=text("is_active = true"), sqlite_where=text("is_active = 1"),
+        ),
+    )
 
 
 class RoadmapWeek(Base):

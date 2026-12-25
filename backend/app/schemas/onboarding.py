@@ -53,3 +53,5 @@ class OnboardingPhase(BaseModel):
 
 class OnboardingRoadmapResponse(BaseModel):
     phases: list[OnboardingPhase] = []
+    # False when the AI provider was unavailable and a generic template was used.
+    ai_generated: bool = True

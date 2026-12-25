@@ -23,7 +23,7 @@ from app.models.goal import Goal
 from app.models.roadmap import Roadmap, RoadmapTask, RoadmapWeek
 from app.models.user import User
 from app.services.roadmap import sync_active_week
-from app.utils.timezone import get_week_start_from_goal
+from app.utils.timezone import get_week_start_from_goal, set_request_timezone
 from sqlalchemy import select
 
 
@@ -113,6 +113,7 @@ setup_rate_limiting(app)
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    set_request_timezone(request.headers.get("X-User-Timezone"))
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"

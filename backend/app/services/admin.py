@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.audit_log import AuditLog
 
 from app.models.user import User
 from app.repositories.audit import audit_log_repository
@@ -9,10 +12,17 @@ from app.repositories.user import user_repository
 
 
 class AdminService:
-    async def get_audit_logs(self, db: AsyncSession, user_id: str | None = None, skip: int = 0, limit: int = 50) -> list:
+    async def get_audit_logs(
+        self, db: AsyncSession, user_id: str | None = None, skip: int = 0, limit: int = 50
+    ) -> dict:
+        query = select(AuditLog)
+        count_query = select(func.count()).select_from(AuditLog)
         if user_id:
-            return await audit_log_repository.get_by_user(db, user_id, skip=skip, limit=limit)
-        return await audit_log_repository.get_all(db, skip=skip, limit=limit)
+            query = query.where(AuditLog.user_id == user_id)
+            count_query = count_query.where(AuditLog.user_id == user_id)
+        total = (await db.execute(count_query)).scalar() or 0
+        result = await db.execute(query.order_by(AuditLog.created_at.desc()).offset(skip).limit(limit))
+        return {"items": list(result.scalars().all()), "total": total}
 
     async def log_action(
         self,
@@ -21,7 +31,7 @@ class AdminService:
         action: str,
         resource: str,
         resource_id: str | None = None,
-        details: str | None = None,
+        details: dict | None = None,
         ip_address: str | None = None,
     ):
         admin = await user_repository.get(db, id=admin_user_id)

@@ -1,20 +1,28 @@
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { client } from "../api/client";
 import { Button } from "../components/ui/Button";
 
 export function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setError("");
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    // This used to be a 1-second setTimeout that never called the API.
+    try {
+      await client.post("/auth/forgot-password", { email });
       setSent(true);
-    }, 1000);
+    } catch {
+      setError("Couldn't send the reset email. Please check the address and try again.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -83,6 +91,7 @@ export function ForgotPassword() {
                     placeholder="you@example.com"
                   />
                 </div>
+                {error && <p className="text-sm text-rose-600">{error}</p>}
                 <Button type="submit" isLoading={isLoading} className="w-full">
                   Send Reset Link
                 </Button>

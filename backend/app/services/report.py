@@ -18,15 +18,17 @@ from app.repositories.progress import progress_repository
 from app.repositories.report import weekly_report_repository
 from app.repositories.task import daily_task_repository
 from app.repositories.user import user_repository
+from app.utils.timezone import local_today
 
 logger = logging.getLogger(__name__)
 
 
-async def _call_report_ai(prompt: str, db: AsyncSession) -> dict:
+async def _call_report_ai(prompt: str, db: AsyncSession) -> tuple[dict, bool]:
+    """Return ``(report, ai_generated)``; False means the generic fallback was used."""
     client, model, max_tokens = await get_active_ai_client(db)
     if not client:
         logger.warning("No active AI provider, using fallback report")
-        return _fallback_report()
+        return _fallback_report(), False
 
     system_msg = (
         "You are a weekly study report analyst. "
@@ -50,10 +52,10 @@ async def _call_report_ai(prompt: str, db: AsyncSession) -> dict:
         resp = await client.chat.completions.create(**kwargs)
         raw = resp.choices[0].message.content
         parsed = json.loads(raw)
-        return parsed
+        return parsed, True
     except Exception as exc:
         logger.warning("Report AI call failed, using fallback: %s", exc)
-        return _fallback_report()
+        return _fallback_report(), False
 
 
 def _fallback_report() -> dict:
@@ -100,7 +102,7 @@ class ReportService:
                 detail={"error": "Not Found", "code": "USER_NOT_FOUND", "details": "User not found"},
             )
 
-        today = date.today()
+        today = local_today()
         week_start = today - timedelta(days=today.weekday())
         week_end = week_start + timedelta(days=6)
 
@@ -157,13 +159,9 @@ class ReportService:
             verdict, week_number, expected_weeks, category_stats, total_study_time,
             avg_study_time,
         )
-        ai_client, _, _ = await get_active_ai_client(db)
-        ai_generated = ai_client is not None
-        try:
-            ai_result = await _call_report_ai(prompt, db)
-        except Exception as exc:
-            logger.warning("Report AI call failed: %s", exc)
-            ai_result = _fallback_report()
+        # ai_generated used to be "a provider is configured", so reports built
+        # from the fallback template were still labelled as AI-generated.
+        ai_result, ai_generated = await _call_report_ai(prompt, db)
 
         existing = await weekly_report_repository.get_by_week(db, user_id, week_start)
         if existing:

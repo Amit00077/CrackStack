@@ -55,6 +55,17 @@ class ChatMessageRepository(BaseRepository[ChatMessage]):
         result = await db.execute(query)
         return list(result.scalars().all())
 
+    async def get_recent(self, db: AsyncSession, session_id: str, limit: int = 20) -> list[ChatMessage]:
+        """The last ``limit`` messages of a session, oldest first."""
+        query = (
+            select(ChatMessage)
+            .filter_by(session_id=session_id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(limit)
+        )
+        result = await db.execute(query)
+        return list(reversed(result.scalars().all()))
+
     async def create_message(self, db: AsyncSession, session_id: str, role: str, content: str, extra_metadata: dict | None = None) -> ChatMessage:
         message = ChatMessage(
             session_id=session_id,

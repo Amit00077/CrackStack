@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.daily_task import DailyTask
 from app.repositories.base import BaseRepository
+from app.utils.timezone import local_today
 
 
 class DailyTaskRepository(BaseRepository[DailyTask]):
@@ -35,7 +36,7 @@ class DailyTaskRepository(BaseRepository[DailyTask]):
         return list(result.scalars().all())
 
     async def get_upcoming(self, db: AsyncSession, user_id: str, limit: int = 7) -> list[DailyTask]:
-        today = date.today()
+        today = local_today()
         query = (
             select(DailyTask)
             .filter_by(user_id=user_id)
@@ -75,6 +76,13 @@ class DailyTaskRepository(BaseRepository[DailyTask]):
     async def get_total_study_time(self, db: AsyncSession, user_id: str, task_date: date) -> int:
         query = select(func.coalesce(func.sum(DailyTask.time_estimate), 0)).filter_by(
             user_id=user_id, task_date=task_date
+        )
+        result = await db.execute(query)
+        return result.scalar() or 0
+
+    async def get_completed_study_time(self, db: AsyncSession, user_id: str, task_date: date) -> int:
+        query = select(func.coalesce(func.sum(DailyTask.time_estimate), 0)).filter_by(
+            user_id=user_id, task_date=task_date, is_done=True
         )
         result = await db.execute(query)
         return result.scalar() or 0

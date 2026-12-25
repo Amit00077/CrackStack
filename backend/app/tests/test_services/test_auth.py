@@ -134,8 +134,8 @@ async def test_refresh_with_invalid_token_raises(db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_logout_revokes_refresh_token(db_session: AsyncSession):
     reg = RegisterRequest(email="logout@test.com", password="strongpassword123")
-    _, access, refresh = await auth_service.register(db_session, reg)
-    await auth_service.logout(db_session, access, refresh)
+    user, access, refresh = await auth_service.register(db_session, reg)
+    await auth_service.logout(db_session, user.id, access, refresh)
     refresh_hash = hashlib.sha256(refresh.encode()).hexdigest()
     from app.models.refresh_token import RefreshToken
     from sqlalchemy import select

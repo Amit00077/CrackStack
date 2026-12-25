@@ -8,6 +8,7 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { TaskItem } from "../../components/tasks/TaskItem";
 import { useTodayTasks } from "../../hooks/useTasks";
 import type { DailyTask, DailyTaskCreate, DailyTaskUpdate } from "../../types/task";
+import { localDateString } from "../../utils/timezone";
 
 export function DailyPage() {
   const queryClient = useQueryClient();
@@ -32,7 +33,7 @@ export function DailyPage() {
   const [editCategory, setEditCategory] = useState("study");
   const [editDuration, setEditDuration] = useState(30);
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = localDateString();
 
   const toggleMutation = useMutation({
     mutationFn: (id: string) => tasksApi.toggleTask(id),

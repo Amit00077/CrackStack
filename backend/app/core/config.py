@@ -18,7 +18,11 @@ class Settings(BaseSettings):
     APP_NAME: str = "Crackstack API"
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = False
-    ENVIRONMENT: str = "development"
+    # Fail safe: an unset ENVIRONMENT must behave like production. With a
+    # "development" default, deployments that never set it (app.json,
+    # docker-compose.prod.yml) seeded admin@crackstack.dev / admin123 as a
+    # superuser and exposed /docs. Local dev sets ENVIRONMENT=development in .env.
+    ENVIRONMENT: str = "production"
 
     SERVER_HOST: str = "0.0.0.0"
     SERVER_PORT: int = 8000

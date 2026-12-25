@@ -3,7 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.utils.timezone import is_valid_timezone
 
 
 class UserPreferenceSchema(BaseModel):
@@ -37,3 +39,10 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = Field(None, max_length=255)
     avatar_url: Optional[str] = None
     timezone: Optional[str] = Field(None, max_length=50)
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_timezone(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and not is_valid_timezone(v):
+            raise ValueError("Unknown timezone")
+        return v

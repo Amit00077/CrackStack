@@ -1,7 +1,7 @@
 export interface Notification {
   id: string;
   user_id: string;
-  type: "reminder" | "streak_warning" | "report_ready" | "system";
+  type: "daily_reminder" | "streak_warning" | "report_ready" | "system";
   title: string;
   message: string;
   is_read: boolean;

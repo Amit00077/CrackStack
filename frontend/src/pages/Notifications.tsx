@@ -1,9 +1,16 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { client } from "../api/client";
+import { notificationsApi } from "../api/notifications";
 import { Button } from "../components/ui/Button";
 import { Skeleton } from "../components/ui/Skeleton";
 import type { Notification } from "../types/notification";
+
+// Backend notification types -> visual style.
+const TYPE_STYLE: Record<string, string> = {
+  daily_reminder: "info",
+  streak_warning: "warning",
+  report_ready: "success",
+};
 
 const typeConfig: Record<string, { icon: string; gradient: string; border: string; bg: string }> = {
   info: {
@@ -39,7 +46,7 @@ function NotificationItem({
   notification: Notification;
   onMarkRead: (id: string) => void;
 }) {
-  const cfg = typeConfig[notification.type] || typeConfig.info;
+  const cfg = typeConfig[TYPE_STYLE[notification.type] ?? notification.type] || typeConfig.info;
 
   return (
     <div
@@ -114,29 +121,32 @@ function timeAgo(dateStr: string): string {
 export function Notifications() {
   const queryClient = useQueryClient();
 
+  // The API returns a plain array and uses /{id}/read and /read-all; the page
+  // expected {items} and called endpoints that don't exist, so it was always
+  // empty and the buttons returned 404.
   const { data, isLoading, error } = useQuery({
     queryKey: ["notifications"],
-    queryFn: () =>
-      client.get<{ items: Notification[] }>("/notifications").then((r) => r.data),
+    queryFn: notificationsApi.getAll,
     retry: false,
+    staleTime: 0,
   });
 
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    queryClient.invalidateQueries({ queryKey: ["notifications-unread"] });
+  };
+
   const markReadMutation = useMutation({
-    mutationFn: (id: string) =>
-      client.patch(`/notifications/${id}`, { is_read: true }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    },
+    mutationFn: (id: string) => notificationsApi.markRead(id),
+    onSuccess: invalidate,
   });
 
   const markAllReadMutation = useMutation({
-    mutationFn: () => client.post("/notifications/mark-all-read"),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    },
+    mutationFn: () => notificationsApi.markAllRead(),
+    onSuccess: invalidate,
   });
 
-  const notifications = data?.items || [];
+  const notifications: Notification[] = data || [];
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   return (

@@ -6,6 +6,10 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
+class GenerateRoadmapRequest(BaseModel):
+    goal_id: str
+
+
 class RoadmapWeekCreate(BaseModel):
     roadmap_id: str
     week_number: int
@@ -76,6 +80,8 @@ class ReorderRequest(BaseModel):
 
 
 class RoadmapResponse(BaseModel):
+    # Only set right after (re)generation; None when just reading the roadmap.
+    ai_generated: Optional[bool] = None
     id: str
     goal_id: Optional[str] = None
     title: str

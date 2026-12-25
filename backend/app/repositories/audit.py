@@ -18,7 +18,7 @@ class AuditLogRepository(BaseRepository[AuditLog]):
         action: str,
         resource: str,
         resource_id: str | None = None,
-        details: str | None = None,
+        details: dict | None = None,
         ip_address: str | None = None,
     ) -> AuditLog:
         return await self.create(

@@ -34,13 +34,15 @@ async def get_current_user(
 
     payload = decode_token(token)
     user_id: str | None = payload.get("sub")
-    if not user_id:
+    # Refresh tokens are signed with the same key; without this check a
+    # 30-day refresh token worked as an access token.
+    if not user_id or payload.get("type") != "access":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": "Unauthorized", "code": "INVALID_TOKEN", "details": "Token is invalid or expired"},
         )
     user = await user_repository.get(db, id=user_id)
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": "Unauthorized", "code": "USER_NOT_FOUND", "details": "User associated with token not found"},

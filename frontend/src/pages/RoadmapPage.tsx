@@ -12,10 +12,12 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { WeekCard } from "../components/roadmap/WeekCard";
 import { useAuthStore } from "../store/authStore";
 import { useGenerateWeekTasks } from "../hooks/useTasks";
+import { useToast } from "../components/ui/Toast";
 
 export function RoadmapPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const toast = useToast();
   const user = useAuthStore((s) => s.user);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -72,9 +74,16 @@ export function RoadmapPage() {
     if (!goalId) return;
     setIsGenerating(true);
     try {
-      await roadmapApi.generate(goalId);
-      queryClient.invalidateQueries({ queryKey: ["roadmap", goalId] });
+      const roadmap = await roadmapApi.generate(goalId);
+      // Today's tasks and the dashboard come from the roadmap too.
+      queryClient.invalidateQueries();
+      if (roadmap.ai_generated === false) {
+        toast.info("AI is unavailable, so a generic template plan was created. Try again later for a personalised plan.");
+      } else {
+        toast.success("Roadmap regenerated");
+      }
     } catch {
+      toast.error("Failed to regenerate the roadmap. Please try again.");
     } finally {
       setIsGenerating(false);
     }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timezone
 from typing import AsyncGenerator
 
 from fastapi import HTTPException, status
@@ -18,28 +19,38 @@ from app.repositories.user import user_repository
 logger = logging.getLogger(__name__)
 
 
+AI_UNAVAILABLE_MESSAGE = (
+    "Sorry, the AI coach is unavailable right now. Please try again in a little while."
+)
+HISTORY_LIMIT = 20
+
+
+class AIUnavailableError(Exception):
+    """The provider failed before or during streaming."""
+
+
 async def stream_response(messages: list, db: AsyncSession) -> AsyncGenerator[str, None]:
     client, model, max_tokens = await get_active_ai_client(db)
     if not client:
-        yield "AI chat is not configured. Please configure an AI provider in the admin panel."
-        return
-
+        logger.warning("Chat requested but no active AI provider is configured")
+        raise AIUnavailableError()
     try:
-        kwargs = dict(
+        stream = await client.chat.completions.create(
             model=model,
             messages=messages,
             max_tokens=max_tokens,
             temperature=0.7,
             stream=True,
         )
-        stream = await client.chat.completions.create(**kwargs)
         async for chunk in stream:
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.content:
                 yield delta.content
     except Exception as exc:
+        # Log the provider error; never show it to the user (it exposed
+        # messages like "Invalid API Key").
         logger.error("AI streaming call failed: %s", exc)
-        yield f"Sorry, I encountered an error: {exc}"
+        raise AIUnavailableError() from exc
 
 
 class ChatService:
@@ -82,24 +93,34 @@ class ChatService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error": "Not Found", "code": "SESSION_NOT_FOUND", "details": "Chat session not found"},
             )
+        # Prior turns, so the assistant remembers the conversation. Only the
+        # latest message used to be sent.
+        history = await chat_message_repository.get_recent(db, session_id, HISTORY_LIMIT)
         await chat_message_repository.create_message(db, session_id, "user", content)
         context = await self.build_context(db, user_id)
-        system_prompt = self._build_system_prompt(context)
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": content},
-        ]
+        messages = [{"role": "system", "content": self._build_system_prompt(context)}]
+        messages += [{"role": m.role, "content": m.content} for m in history if m.role in ("user", "assistant")]
+        messages.append({"role": "user", "content": content})
+
         full_response = ""
-        async for chunk in stream_response(messages, db):
-            full_response += chunk
-            yield chunk
-        await chat_message_repository.create_message(
-            db, session_id, "assistant", full_response.strip(),
-            extra_metadata={"context": context},
-        )
+        try:
+            async for chunk in stream_response(messages, db):
+                full_response += chunk
+                yield chunk
+        except AIUnavailableError:
+            # Tell the user, but don't store the apology as an assistant turn.
+            yield ("\n\n" if full_response else "") + AI_UNAVAILABLE_MESSAGE
+            if not full_response:
+                return
+        if full_response.strip():
+            await chat_message_repository.create_message(
+                db, session_id, "assistant", full_response.strip(),
+                extra_metadata={"context": context},
+            )
         if session.title == "New Chat":
             session.title = content[:50]
-            await db.flush()
+        session.updated_at = datetime.now(timezone.utc)  # keep the session list ordered by activity
+        await db.flush()
 
     async def build_context(self, db: AsyncSession, user_id: str) -> dict:
         goal = await goal_repository.get_active_by_user(db, user_id)
@@ -128,12 +149,19 @@ class ChatService:
         return session
 
     def _build_system_prompt(self, context: dict) -> str:
-        return json.dumps({
-            "role": "assistant",
-            "type": "study_coach",
-            "context": context,
-        })
-
+        goal = context.get("goal") or {}
+        streak = context.get("streak") or {}
+        lines = [
+            "You are Crackstack's study coach. Help the user prepare for their goal:",
+            "explain concepts, suggest what to study next, quiz them, and keep them motivated.",
+            "Be concise and practical. If a question is unrelated to studying, answer briefly.",
+        ]
+        if goal.get("goal_text"):
+            lines.append(f"The user's goal: {goal['goal_text']}.")
+            if goal.get("weak_areas"):
+                lines.append(f"Weak areas they mentioned: {', '.join(map(str, goal['weak_areas']))}.")
+        lines.append(f"Current study streak: {streak.get('current', 0)} days (best {streak.get('best', 0)}).")
+        return "\n".join(lines)
 
     async def stream_response(self, db: AsyncSession, user, message: str, session_id: str | None = None):
         uid = user.id if hasattr(user, "id") else user

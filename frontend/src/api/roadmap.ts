@@ -3,7 +3,9 @@ import { client } from "./client";
 
 export const roadmapApi = {
   generate: (goalId: string) =>
-    client.post<RoadmapResponse>("/roadmap/generate", { goal_id: goalId }).then((r) => r.data),
+    client
+      .post<RoadmapResponse>("/roadmap/generate", { goal_id: goalId }, { timeout: 120_000 })
+      .then((r) => r.data),
 
   getActive: () =>
     client.get<RoadmapResponse>("/roadmap").then((r) => r.data),
